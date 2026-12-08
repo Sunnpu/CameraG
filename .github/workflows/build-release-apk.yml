@@ -59,25 +59,46 @@ jobs:
             sed -i 's|mavenCentral()|maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }|g' "$SETTINGS_KTS"
           fi
 
-      - name: Fix Kotlin Syntax Error in CameraViewModel.kt
+      - name: Fix Kotlin Quote Syntax Errors
         working-directory: ${{ steps.gradle_dir.outputs.dir }}
         shell: bash
         run: |
           python3 - <<'EOF'
           from pathlib import Path
 
-          p = Path("app/src/main/java/com/camguide/app/viewmodel/CameraViewModel.kt")
-          if p.exists():
-              text = p.read_text(encoding="utf-8")
-              fixed = text.replace(
-                  '"Đã lưu "${current.selectedPreset.title}" vào Dành cho bạn"',
-                  '"Đã lưu \'${current.selectedPreset.title}\' vào Dành cho bạn"'
-              ).replace(
-                  '"Đã bỏ lưu "${current.selectedPreset.title}""',
-                  '"Đã bỏ lưu \'${current.selectedPreset.title}\'"'
-              )
-              p.write_text(fixed, encoding="utf-8")
-              print("Patched CameraViewModel.kt successfully.")
+          patches = [
+              (
+                  "app/src/main/java/com/camguide/app/viewmodel/CameraViewModel.kt",
+                  [
+                      (
+                          '"Đã lưu "${current.selectedPreset.title}" vào Dành cho bạn"',
+                          '"Đã lưu \'${current.selectedPreset.title}\' vào Dành cho bạn"',
+                      ),
+                      (
+                          '"Đã bỏ lưu "${current.selectedPreset.title}""',
+                          '"Đã bỏ lưu \'${current.selectedPreset.title}\'"',
+                      ),
+                  ],
+              ),
+              (
+                  "app/src/main/java/com/camguide/app/ui/AlbumScreen.kt",
+                  [
+                      (
+                          '"Ảnh chụp theo bố cục "${photo.presetTitle}" sẽ bị gỡ khỏi danh sách phiên chụp hiện tại."',
+                          '"Ảnh chụp theo bố cục \'${photo.presetTitle}\' sẽ bị gỡ khỏi danh sách phiên chụp hiện tại."',
+                      ),
+                  ],
+              ),
+          ]
+
+          for rel_path, replacements in patches:
+              p = Path(rel_path)
+              if p.exists():
+                  text = p.read_text(encoding="utf-8")
+                  for old, new in replacements:
+                      text = text.replace(old, new)
+                  p.write_text(text, encoding="utf-8")
+                  print(f"Patched {rel_path}")
           EOF
 
       - name: Assemble Unsigned Release APK
@@ -119,26 +140,4 @@ jobs:
           ALIGNED_APK="$RELEASE_DIR/CamGuide-v3-aligned.apk"
           SIGNED_APK="$RELEASE_DIR/CamGuide-v3-release.apk"
 
-          "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
-
-          "$BUILD_TOOLS/apksigner" sign \
-            --ks temp-release.jks \
-            --ks-key-alias camguide \
-            --ks-pass pass:camguide123 \
-            --key-pass pass:camguide123 \
-            --v1-signing-enabled true \
-            --v2-signing-enabled true \
-            --v3-signing-enabled true \
-            --out "$SIGNED_APK" \
-            "$ALIGNED_APK"
-
-          "$BUILD_TOOLS/apksigner" verify --verbose "$SIGNED_APK"
-          rm -f temp-release.jks
-          echo "signed_apk=$SIGNED_APK" >> "$GITHUB_OUTPUT"
-
-      - name: Upload Signed Release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: CamGuide-v3-release-apk
-          path: ${{ steps.sign_apk.outputs.signed_apk }}
-          retention-days: 14
+          "$BUILD_TOOLS/zipalign" -f -p
