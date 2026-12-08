@@ -51,6 +51,16 @@ jobs:
             exit 1
           fi
 
+      - name: Switch Maven Central to Google Mirror (Fix 429)
+        shell: bash
+        run: |
+          SETTINGS_KTS="${{ steps.gradle_dir.outputs.dir }}/settings.gradle.kts"
+          if [ -f "$SETTINGS_KTS" ]; then
+            sed -i 's|mavenCentral()|maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }|g' "$SETTINGS_KTS"
+            echo "Updated settings.gradle.kts to use Google Maven Central mirror:"
+            cat "$SETTINGS_KTS"
+          fi
+
       - name: Assemble Unsigned Release APK
         working-directory: ${{ steps.gradle_dir.outputs.dir }}
         run: gradle assembleRelease --no-daemon --stacktrace
@@ -68,7 +78,6 @@ jobs:
             exit 1
           fi
 
-          # Tự tạo khóa ký tạm thời ngay trên server GitHub
           keytool -genkeypair -v \
             -keystore temp-release.jks \
             -storetype PKCS12 \
