@@ -1,6 +1,7 @@
 name: Build CamGuide v3 Release APK (No Secrets)
 
 on:
+  push:
   workflow_dispatch:
 
 jobs:
