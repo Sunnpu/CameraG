@@ -59,10 +59,24 @@ jobs:
             sed -i 's|mavenCentral()|maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }|g' "$SETTINGS_KTS"
           fi
 
-      - name: Fix Kotlin Quote Syntax Errors
+      - name: Patch Source and Configure Release Signing
         working-directory: ${{ steps.gradle_dir.outputs.dir }}
         shell: bash
         run: |
+          set -euo pipefail
+
+          rm -f app/release.jks
+          "$JAVA_HOME/bin/keytool" -genkeypair -noprompt \
+            -keystore app/release.jks \
+            -storetype PKCS12 \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias camguide \
+            -storepass camguide123 \
+            -keypass camguide123 \
+            -dname "CN=CamGuide, OU=Mobile, O=CamGuide, L=HoChiMinh, C=VN"
+
           python3 - <<'EOF'
           from pathlib import Path
 
@@ -89,6 +103,15 @@ jobs:
                       ),
                   ],
               ),
+              (
+                  "app/build.gradle.kts",
+                  [
+                      (
+                          "    buildTypes {\n        release {",
+                          '    signingConfigs {\n        create("release") {\n            storeFile = file("release.jks")\n            storePassword = "camguide123"\n            keyAlias = "camguide"\n            keyPassword = "camguide123"\n        }\n    }\n\n    buildTypes {\n        release {\n            signingConfig = signingConfigs.getByName("release")',
+                      ),
+                  ],
+              ),
           ]
 
           for rel_path, replacements in patches:
@@ -101,43 +124,30 @@ jobs:
                   print(f"Patched {rel_path}")
           EOF
 
-      - name: Assemble Unsigned Release APK
+      - name: Assemble Signed Release APK
+        id: build_signed
         working-directory: ${{ steps.gradle_dir.outputs.dir }}
         shell: bash
         run: |
-          set -o pipefail
-          gradle assembleRelease --no-daemon --console=plain 2>&1 | tee release_build.log || {
-            echo "===== KOTLIN ERRORS ====="
-            grep -E "^e: " release_build.log | tail -n 40 || true
-            exit 1
-          }
-
-      - name: Auto-Generate Keystore and Sign Release APK
-        id: sign_apk
-        shell: bash
-        run: |
           set -euo pipefail
-          RELEASE_DIR="${{ steps.gradle_dir.outputs.dir }}/app/build/outputs/apk/release"
-          UNSIGNED_APK=$(find "$RELEASE_DIR" -maxdepth 1 -name "*.apk" | head -n 1)
+          gradle assembleRelease --no-daemon --console=plain
+          rm -f app/release.jks
 
-          if [ -z "$UNSIGNED_APK" ]; then
+          BUILT_APK=$(find app/build/outputs/apk/release -maxdepth 1 -name "*.apk" | head -n 1)
+          if [ -z "$BUILT_APK" ]; then
             echo "::error::Không tìm thấy tệp Release APK sau khi build!"
             exit 1
           fi
 
-          keytool -genkeypair -v \
-            -keystore temp-release.jks \
-            -storetype PKCS12 \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -alias camguide \
-            -storepass camguide123 \
-            -keypass camguide123 \
-            -dname "CN=CamGuide, OU=Mobile, O=CamGuide, L=HoChiMinh, C=VN"
+          FINAL_APK="app/build/outputs/apk/release/CamGuide-v3-release.apk"
+          if [ "$BUILT_APK" != "$FINAL_APK" ]; then
+            cp "$BUILT_APK" "$FINAL_APK"
+          fi
+          echo "signed_apk=${{ steps.gradle_dir.outputs.dir }}/$FINAL_APK" >> "$GITHUB_OUTPUT"
 
-          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          ALIGNED_APK="$RELEASE_DIR/CamGuide-v3-aligned.apk"
-          SIGNED_APK="$RELEASE_DIR/CamGuide-v3-release.apk"
-
-          "$BUILD_TOOLS/zipalign" -f -p
+      - name: Upload Signed Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CamGuide-v3-release-apk
+          path: ${{ steps.build_signed.outputs.signed_apk }}
+          retention-days: 14
