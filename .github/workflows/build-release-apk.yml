@@ -57,13 +57,39 @@ jobs:
           SETTINGS_KTS="${{ steps.gradle_dir.outputs.dir }}/settings.gradle.kts"
           if [ -f "$SETTINGS_KTS" ]; then
             sed -i 's|mavenCentral()|maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }|g' "$SETTINGS_KTS"
-            echo "Updated settings.gradle.kts to use Google Maven Central mirror:"
-            cat "$SETTINGS_KTS"
           fi
+
+      - name: Fix Kotlin Syntax Error in CameraViewModel.kt
+        working-directory: ${{ steps.gradle_dir.outputs.dir }}
+        shell: bash
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+
+          p = Path("app/src/main/java/com/camguide/app/viewmodel/CameraViewModel.kt")
+          if p.exists():
+              text = p.read_text(encoding="utf-8")
+              fixed = text.replace(
+                  '"Đã lưu "${current.selectedPreset.title}" vào Dành cho bạn"',
+                  '"Đã lưu \'${current.selectedPreset.title}\' vào Dành cho bạn"'
+              ).replace(
+                  '"Đã bỏ lưu "${current.selectedPreset.title}""',
+                  '"Đã bỏ lưu \'${current.selectedPreset.title}\'"'
+              )
+              p.write_text(fixed, encoding="utf-8")
+              print("Patched CameraViewModel.kt successfully.")
+          EOF
 
       - name: Assemble Unsigned Release APK
         working-directory: ${{ steps.gradle_dir.outputs.dir }}
-        run: gradle assembleRelease --no-daemon --stacktrace
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle assembleRelease --no-daemon --console=plain 2>&1 | tee release_build.log || {
+            echo "===== KOTLIN ERRORS ====="
+            grep -E "^e: " release_build.log | tail -n 40 || true
+            exit 1
+          }
 
       - name: Auto-Generate Keystore and Sign Release APK
         id: sign_apk
